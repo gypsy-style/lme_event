@@ -20,6 +20,8 @@ require_once (plugin_dir_path(__FILE__ ).'includes/endpoints.php');
 require_once (plugin_dir_path(__FILE__ ).'includes/endpoints_store.php');
 require_once (plugin_dir_path(__FILE__ ).'includes/endpoints_admin.php');
 if ( ! defined( 'ABSPATH' ) ) exit;
+define('LMF_PLUGIN_DIR', plugin_dir_path(__FILE__));
+define('LMF_PLUGIN_URL', plugin_dir_url(__FILE__));
 class lineMembers {
 
     const META_KEY__LINE = 'line_user';
