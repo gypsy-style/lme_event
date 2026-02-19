@@ -261,7 +261,7 @@ if ($event_post && $event_post->post_type === 'event') {
 				padding-top: 0;">
 					<div id="entried_icon"></div>
 
-					<div class="lmf-icon_box" style="margin-bottom: 0;"><?= $formatted_tag_icon; ?></div>
+					
 					<?php
 					if ($thumbnail_url): ?>
 						<img src="<?= $thumbnail_url; ?>" alt="">
@@ -281,6 +281,7 @@ if ($event_post && $event_post->post_type === 'event') {
 						<?php
 						endif; ?>
 						<h2><?= $title; ?></h2>
+						<div class="lmf-icon_box" style="margin-bottom: 0;"><?= $formatted_tag_icon; ?></div>
 						<div class="lmf-fuki_box" id="event_types_raw" style="display:none;">
 							<p class="text"></p>
 						</div>

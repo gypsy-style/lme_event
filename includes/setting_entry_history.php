@@ -16,6 +16,7 @@ class settingEntryHistory {
         'user_id'=>'ユーザーID',
         'event_id'=>'イベントID',
         'event_types'=>'参加タイプ',
+        'event_absence_reason' => '欠席理由', // テキスト
         'event_type2_answers'=>'参加タイプ2',
         'event_type3_answers'=>'参加タイプ3',
         'event_type4_answers'=>'参加タイプ4',
@@ -125,6 +126,21 @@ class settingEntryHistory {
         ?>
         <label for="event_types">イベントタイプ</label>
         <input type="text" id="event_types" name="event_types" value="<?=$value;?>">
+        <?php
+    }
+
+    /**
+     * 欠席理由のカスタムフィールド
+     * @param mixed $post 
+     * @return void 
+     */
+    static function show_event_absence_reason($post)
+    {
+        $post_id = $post->ID;
+        $value = get_post_meta($post_id,'event_absence_reason',true);
+        ?>
+        <label for="event_absence_reason">欠席理由</label>
+        <textarea name="event_absence_reason" id="event_absence_reason"><?=$value;?></textarea>
         <?php
     }
 

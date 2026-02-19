@@ -218,6 +218,7 @@ if ($event_post && $event_post->post_type === 'event') {
 
 
 						const comment = document.querySelector('textarea[name="comment"]').value;
+						const event_absence_reason = document.querySelector('textarea[name="event_absence_reason"]').value;
 						console.log(selectedEventTypes)
 						console.log(comment)
 						const postData = {
@@ -225,6 +226,7 @@ if ($event_post && $event_post->post_type === 'event') {
 							access_token: accessToken,
 							// 各設問の選択値（未選択なら空）
 							event_types: selectedByGroup['event_types'],
+							event_absence_reason: event_absence_reason,
 							event_type2_answers: selectedByGroup['event_type2_answers'],
 							event_type3_answers: selectedByGroup['event_type3_answers'],
 							event_type4_answers: selectedByGroup['event_type4_answers'],
@@ -290,6 +292,9 @@ if ($event_post && $event_post->post_type === 'event') {
 								<dd class="left">
 									<?= isset($formatted_event_checkbox) ? $formatted_event_checkbox : ''; ?>
 								</dd>
+								<dt>欠席理由</dt>
+							<dd><textarea name="event_absence_reason" rows="4"></textarea></dd>
+
 							<?php if(isset($formatted_event_checkbox2) && !empty($formatted_event_checkbox2)): ?>
 								<?= isset($event_type2_name) && !empty($event_type2_name) ? '<dt class="term">'.$event_type2_name.'</dt>' : ''; ?>
 								<?= isset($event_type2_attention) && !empty($event_type2_attention) ? '<dd class="text">'.$event_type2_attention.'</dd>' : ''; ?>

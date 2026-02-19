@@ -27,6 +27,7 @@ class endpoints
         'event_entry_list',
         'event_entry_list_history',
         'event_list',
+        'event_archive',
         'is_event_checkin',
         'get_user_id',
         'is_user_entried',
@@ -42,6 +43,45 @@ class endpoints
         'point_card',
         'point_use',
     ];
+
+    /**
+     * event_checkin の投稿タイトルを生成（完全一致前提）
+     * 例: "User 635 Event ID 4051"
+     * @param mixed $user_id
+     * @param mixed $event_id
+     * @return string
+     */
+    private static function build_event_checkin_title($user_id, $event_id)
+    {
+        $user_id = (int)$user_id;
+        $event_id = (int)$event_id;
+        return "User {$user_id} Event ID {$event_id}";
+    }
+
+    /**
+     * event_checkin をタイトル完全一致で探す（再検索しない）
+     * @param mixed $user_id
+     * @param mixed $event_id
+     * @return int 投稿ID。見つからなければ 0
+     */
+    private static function find_event_checkin_post_id_by_title($user_id, $event_id)
+{
+    $title = self::build_event_checkin_title($user_id, $event_id);
+    $query = new WP_Query([
+        'post_type'      => 'event_checkin',
+        'title'          => $title,
+        'post_status'    => 'all',
+        'posts_per_page' => 1,
+        'no_found_rows'  => true,
+        'ignore_sticky_posts' => true,
+        'update_post_term_cache' => false,
+        'update_post_meta_cache' => false,
+        'orderby'        => 'post_date ID',
+        'order'          => 'ASC',
+    ]);
+    $post = !empty($query->post) ? $query->post : null;
+    return ($post && isset($post->ID)) ? (int)$post->ID : 0;
+}
     /**
      * QRコードからのアクセス
      * 電話番号で個人判別
@@ -1481,6 +1521,457 @@ class endpoints
     }
 
     /**
+     * イベントアーカイブページ
+     * 全データを出力
+     * @return void 
+     */
+    static function event_archive()
+    {
+        $weekdays = get_weekdays();
+        $html = '';
+        $liff_id_event_schedule = get_option('liff_id_event_schedule');
+        $accessToken = $_REQUEST['access_token'];
+        // アクセストークンが存在しない場合は終了
+        if (!$accessToken) {
+            echo json_encode(['status' => 'error', 'message' => 'Access token is missing']);
+            exit;
+        }
+        $lineProfile = self::get_line_profile($accessToken);
+        if (!$lineProfile || !isset($lineProfile['userId'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Failed to retrieve LINE user ID']);
+            exit;
+        }
+        $line_id = $lineProfile['userId'];
+        // line_user から user_id(postId) を取得
+        $line_user_query = new WP_Query([
+            'post_type' => 'line_user',
+            'meta_query' => [
+                [
+                    'key' => 'line_id',
+                    'value' => $line_id,
+                    'compare' => '='
+                ]
+            ]
+        ]);
+
+        if (!$line_user_query->have_posts()) {
+            echo json_encode(['status' => 'error', 'message' => 'User not found']);
+            exit;
+        }
+        $line_user_query->the_post();
+        $user_id = get_the_ID();
+        $member_rank = get_post_meta($user_id, 'member_rank', true);
+        wp_reset_postdata();
+
+
+        // entry_history から申し込まれたイベント ID を取得
+        $entry_history_query = new WP_Query([
+            'post_type' => 'entry_history',
+            'posts_per_page' => -1,
+            'meta_query' => [
+                [
+                    'key' => 'user_id',
+                    'value' => $user_id,
+                    'compare' => '='
+                ]
+            ]
+        ]);
+
+        $applied_event_ids = [];
+        while ($entry_history_query->have_posts()) {
+            $entry_history_query->the_post();
+            $applied_event_ids[] = get_post_meta(get_the_ID(), 'event_id', true);
+        }
+
+        wp_reset_postdata();
+
+        // カテゴリーを取得
+        $categories = get_categories(array(
+            'taxonomy' => 'event_category', // カテゴリータクソノミー
+            'hide_empty' => false,    // 投稿がないカテゴリーも表示
+        ));
+
+        // html生成
+        $html .= '<input type="radio" name="rank_tab" id="tab_check01" class="vibtn" checked>';
+        foreach ($categories as $index => $category) {
+            $html .= '<input type="radio" name="rank_tab" id="tab_' . esc_attr($category->slug) . '" class="vibtn">';
+        }
+        $html .= '<ul class="lmf-tab_list">';
+        $html .= '<li><label for="tab_check01">すべて</label></li>';
+        foreach ($categories as $category) {
+            $html .= '<li><label for="tab_' . esc_attr($category->slug) . '">' . esc_attr($category->name) . '</label></li>';
+        }
+        $html .= '</ul>';
+
+
+
+        $html .= '<div class="lmf-tab_area">';
+        $html .= '<section class="section">';
+        $html .= '<ul class="lmf-card_list">';
+        // カテゴリーすべてを取得
+        // $event_query_args = [ 
+        $event_query_args = [
+            'post_type'      => 'event',
+            'posts_per_page' => -1,
+            'post_status'    => 'publish',
+            'meta_key'       => 'event_date', // ソート基準となるカスタムフィールド
+            'orderby'        => 'meta_value', // meta_valueでソート
+            'order'          => 'DESC',        // 昇順
+            'meta_type'      => 'DATE',       // meta_valueのデータ型を指定 (日付の場合)
+            'meta_query'     => [
+                [
+                    'key'     => 'event_date', // カスタムフィールドのキー
+                    'value'   => current_time('Y-m-d'), // 今日の日付
+                    'compare' => '<',          // 今日以前の日付
+                    'type'    => 'DATE',        // データ型を指定
+                ],
+            ],
+        ];
+        // ゲスト: check02 OR event_all_users=1（カテゴリ無関係）
+        if ($member_rank === 'ゲスト') {
+            $ids_check02 = [];
+            $q1 = new WP_Query([
+                'post_type'      => 'event',
+                'posts_per_page' => -1,
+                'fields'         => 'ids',
+                'post_status'    => 'publish',
+                'meta_query'     => $event_query_args['meta_query'],
+                'tax_query'      => [[
+                    'taxonomy' => 'event_category',
+                    'field'    => 'slug',
+                    'terms'    => 'check02',
+                ]],
+            ]);
+            if ($q1->have_posts()) { $ids_check02 = $q1->posts; }
+
+            $ids_all_users = [];
+            $meta_all = $event_query_args['meta_query'];
+            $meta_all[] = [
+                'key'     => 'event_all_users',
+                'value'   => '1',
+                'compare' => '=',
+            ];
+            $q2 = new WP_Query([
+                'post_type'      => 'event',
+                'posts_per_page' => -1,
+                'fields'         => 'ids',
+                'post_status'    => 'publish',
+                'meta_query'     => $meta_all,
+            ]);
+            if ($q2->have_posts()) { $ids_all_users = $q2->posts; }
+
+            $ids = array_values(array_unique(array_merge($ids_check02, $ids_all_users)));
+            if (!empty($ids)) {
+                $event_query_args['post__in'] = $ids;
+            } else {
+                $event_query_args['tax_query'] = [[
+                    'taxonomy' => 'event_category',
+                    'field'    => 'slug',
+                    'terms'    => 'check02',
+                ]];
+            }
+        }
+
+        $event_query = new WP_Query($event_query_args);
+        $previous_month = null;
+        $current_month = null;
+        while ($event_query->have_posts()) {
+            $event_query->the_post();
+            $event_id = get_the_ID();
+            $event_title = get_the_title();
+            $event_types = get_post_meta($event_id, 'event_types', true); // カスタムフィールド
+
+
+            // $icon_class_name = 'icon';
+            // if (!empty($icon_color)) {
+            //     $icon_class_name .= '_' . $icon_color;
+            // }
+            $entried_icon = '';
+            $event_types_raw = '';
+            if (in_array($event_id, $applied_event_ids)) {
+                $entried_icon = '<div class="lmf-status_box"><span class="icon already">参加済み</span></div>';
+                // イベント申し込み履歴entry_historyのtypesを取得
+                $entry_post_id = self::find_event_checkin_post_id_by_title($user_id, $event_id);
+                if ($entry_post_id) {
+                    // event_types_raw: 設問ごとの選択値をカンマで連結して返す
+                    $selected = [];
+                    $v1 = get_post_meta($entry_post_id, 'event_types', true);
+                    $v2 = get_post_meta($entry_post_id, 'event_type2_answers', true);
+                    $v3 = get_post_meta($entry_post_id, 'event_type3_answers', true);
+                    $v4 = get_post_meta($entry_post_id, 'event_type4_answers', true);
+                    foreach ([$v1, $v2, $v3, $v4] as $v) {
+                        $v = is_string($v) ? trim($v) : '';
+                        if ($v !== '') $selected[] = $v;
+                    }
+                    $event_types_raw = implode('・', $selected);
+                    // 吹き出しのhtml
+                }
+            } 
+            $event_date = get_post_meta($event_id, 'event_date', true);
+            $event_date_override = get_post_meta($event_id, 'event_date_override', true);
+            $formatted_date = '';
+            $date = new DateTime($event_date);
+            $current_month = $date->format('Y年n月');
+            if ($event_date_override) {
+                $formatted_date = $event_date_override;
+            } else {
+                if (!empty($event_date)) {
+                    // 整形した日付を生成
+                    $formatted_date = $date->format('Y年n月j日') . '（' . $weekdays[$date->format('w')] . '）';
+                }
+            }
+            // 月が変わったらラベルを挿入
+            if ($previous_month !== $current_month) {
+                $html .= '<h2 class="lmf-title02">' . $current_month . '</h2>';
+                $previous_month = $current_month;
+            }
+
+            // 1ヶ月前までのイベントにはサムネイルを追加
+            $thumbnail = '';
+            $thumbnail_url = get_the_post_thumbnail_url($event_id, 'full');
+            if ($thumbnail_url) {
+                $thumbnail = '<figure class="fig_box"><a href="https://liff.line.me/' . $liff_id_event_schedule . '?event_id=' . $event_id . '"><img src="' . $thumbnail_url . '" alt=""></a></figure>';
+            }
+
+            $html .= '<li>' . $entried_icon . $thumbnail . '<a href="https://liff.line.me/' . $liff_id_event_schedule . '?event_id=' . $event_id . '">';
+            $html .= '<p class="data_box">' . $formatted_date . '</p>';
+            $html .= '<h3 class="name">' . $event_title . '</h3>';
+
+            // タグ
+            $tags = get_the_terms($event_id, 'event_tag'); // デフォルトのタグタクソノミー
+            // $term = get_queried_object();
+
+            $formatted_tag_icon = '';
+            if ($tags && !is_wp_error($tags)) {
+                foreach ($tags as $tag) {
+                    $icon_class_name = get_term_meta($tag->term_id, 'icon_color', true);
+                    if (!$icon_class_name) {
+                        $icon_class_name = 'icon_or';
+                    }
+                    // タグ名を <span> で囲む
+                    $formatted_tag_icon .= '<span class="icon ' . $icon_class_name . '">' . esc_html($tag->name) . '</span>';
+                }
+            }
+            $html .= '<div class="lmf-icon_box">' . $formatted_tag_icon . '</div>';
+            $html .= '</a>';
+            if ($member_rank == '理事'):
+                $html .= '<div class="lmf-card_bottom">';
+                $html .= '<p class="lmf-link_box triangle bold right"><a href="https://lme-event.net/mosaka-vtu28U6Y/event-join-all?event_id=' . $event_id . '">出欠・チェックイン確認</a></p>';
+                $html .= '</div>';
+            endif;
+            if (!empty($event_types_raw)):
+                $html .= '<div class="lmf-card_bottom">';
+                $html .= '<div class="lmf-fuki_box"><p class="text">' . $event_types_raw . '</p></div>';
+                $html .= '</div>';
+            endif;
+            $html .= '</li>';
+        }
+        $html .= '</ul>';
+        $html .= '</section>';
+        wp_reset_postdata();
+
+        // カテゴリーごと
+        foreach ($categories as $category) {
+            // タブごとの表示
+            // カテゴリに属するID
+            $ids_cat = [];
+            $q_cat = new WP_Query([
+                'post_type'      => 'event',
+                'posts_per_page' => -1,
+                'fields'         => 'ids',
+                'post_status'    => 'publish',
+                'meta_query'     => $event_query_args['meta_query'],
+                'tax_query'      => [[
+                    'taxonomy' => 'event_category',
+                    'field'    => 'slug',
+                    'terms'    => $category->slug,
+                ]],
+            ]);
+            if ($q_cat->have_posts()) { $ids_cat = $q_cat->posts; }
+
+            // 全員対象ID（カテゴリ無関係）
+            $ids_all = [];
+            $meta_all_tab = $event_query_args['meta_query'];
+            $meta_all_tab[] = [
+                'key'     => 'event_all_users',
+                'value'   => '1',
+                'compare' => '=',
+            ];
+            $q_all = new WP_Query([
+                'post_type'      => 'event',
+                'posts_per_page' => -1,
+                'fields'         => 'ids',
+                'post_status'    => 'publish',
+                'meta_query'     => $meta_all_tab,
+            ]);
+            if ($q_all->have_posts()) { $ids_all = $q_all->posts; }
+
+            if ($member_rank === 'ゲスト') {
+                if ($category->slug === 'check02') {
+                    // 例会タブはカテゴリの全件
+                    if (!empty($ids_cat)) {
+                        unset($event_query_args['tax_query']);
+                        $event_query_args['post__in'] = $ids_cat;
+                    } else {
+                        // 該当なし
+                        $event_query_args['post__in'] = [0];
+                    }
+                } else {
+                    // それ以外のタブは カテゴリに属し かつ 全員対象 のみ（AND = intersection）
+                    $ids_tab = array_values(array_intersect($ids_cat, $ids_all));
+                    if (!empty($ids_tab)) {
+                        unset($event_query_args['tax_query']);
+                        $event_query_args['post__in'] = $ids_tab;
+                    } else {
+                        $event_query_args['post__in'] = [0];
+                    }
+                }
+            } else {
+                // 非ゲストは通常通りカテゴリで絞る
+                $event_query_args['tax_query'] = [[
+                    'taxonomy' => 'event_category',
+                    'field'    => 'slug',
+                    'terms'    => $category->slug,
+                ]];
+                if (isset($event_query_args['post__in'])) unset($event_query_args['post__in']);
+            }
+            $previous_month = null;
+            $current_month = null;
+            $event_query = new WP_Query($event_query_args);
+            $html .= '<section class="section">';
+            $html .= '<ul class="lmf-card_list">';
+            if ($member_rank != 'ゲスト' || ($member_rank == 'ゲスト' && ($category->slug == 'check02' || $category->slug == 'check03'))) {
+                while ($event_query->have_posts()) {
+                    $event_query->the_post();
+                    $event_id = get_the_ID();
+                    $event_title = get_the_title();
+                    $event_types = get_post_meta($event_id, 'event_types', true); // カスタムフィールド
+                    $term = get_queried_object();
+                    $icon_class_name = get_term_meta($term->term_id, 'icon_color', true);
+
+                    // if (!empty($icon_color)) {
+                    //     $icon_class_name .= '' . $icon_color;
+                    // }
+                    $entried_icon = '';
+                    $event_types_raw = '';
+
+                    if (in_array($event_id, $applied_event_ids)) {
+                        $entried_icon = '<div class="lmf-status_box"><span class="icon' . $icon_class_name . ' already">申込済み</span></div>';
+                        // イベント申し込み履歴entry_historyのtypesを取得
+                        $entry_query = new WP_Query([
+                            'post_type'      => 'entry_history',
+                            'posts_per_page' => 1, // 複数可なら -1
+                            'meta_query'     => [
+                                [
+                                    'key'     => 'user_id',
+                                    'value'   => $user_id,
+                                    'compare' => '='
+                                ],
+                                [
+                                    'key'     => 'event_id',
+                                    'value'   => $event_id,
+                                    'compare' => '='
+                                ]
+                            ]
+                        ]);
+                        if ($entry_query->have_posts()) {
+                            $entry_query->the_post();
+                            $entry_post_id = get_the_ID();
+                            // event_types_raw: 設問ごとの選択値をカンマで連結して返す
+                            $selected = [];
+                            $v1 = get_post_meta($entry_post_id, 'event_types', true);
+                            $v2 = get_post_meta($entry_post_id, 'event_type2_answers', true);
+                            $v3 = get_post_meta($entry_post_id, 'event_type3_answers', true);
+                            $v4 = get_post_meta($entry_post_id, 'event_type4_answers', true);
+                            foreach ([$v1, $v2, $v3, $v4] as $v) {
+                                $v = is_string($v) ? trim($v) : '';
+                                if ($v !== '') $selected[] = $v;
+                            }
+                            $event_types_raw = implode('・', $selected);
+                            // 吹き出しのhtml
+                        }
+                        wp_reset_postdata();
+                    }
+                    $event_date = get_post_meta($event_id, 'event_date', true); // カスタムフィールド
+                    $event_date_override = get_post_meta($event_id, 'event_date_override', true);
+                    $formatted_date = '';
+                    $date = new DateTime($event_date);
+                    $current_month = $date->format('Y年n月');
+                    if ($event_date_override) {
+                        $formatted_date = $event_date_override;
+                    } else {
+                        if (!empty($event_date)) {
+                            // 整形した日付を生成
+                            $formatted_date = $date->format('Y年n月j日') . '（' . $weekdays[$date->format('w')] . '）';
+                        }
+                    }
+                    // if (!empty($event_date)) {
+                    //     $date = new DateTime($event_date);
+                    //     // 整形した日付を生成
+                    //     $formatted_date = $date->format('Y年n月j日') . '（' . $weekdays[$date->format('w')] . '）';
+                    //     $current_month = $date->format('Y年n月');
+                    // }
+                    // 月が変わったらラベルを挿入
+                    if ($previous_month !== $current_month) {
+                        $html .= '<h2 class="lmf-title02">' . $current_month . '</h2>';
+                        $previous_month = $current_month;
+                    }
+                    // サムネイル表示
+                    $thumbnail = '';
+
+                    $thumbnail_url = get_the_post_thumbnail_url($event_id, 'full');
+                    if ($thumbnail_url) {
+                        $thumbnail = '<figure class="fig_box"><a href="https://liff.line.me/' . $liff_id_event_schedule . '?event_id=' . $event_id . '"><img src="' . $thumbnail_url . '" alt=""></a></figure>';
+                    }
+
+                    $html .= '<li>' . $entried_icon . $thumbnail . '<a href="https://liff.line.me/' . $liff_id_event_schedule . '?event_id=' . $event_id . '">';
+                    $html .= '<p class="data_box">' . $formatted_date . '</p>';
+                    $html .= '<h3 class="name">' . $event_title . '</h3>';
+                    // タグ
+                    $tags = get_the_terms($event_id, 'event_tag'); // デフォルトのタグタクソノミー
+                    // $term = get_queried_object();
+                    $formatted_tag_icon = '';
+                    if ($tags && !is_wp_error($tags)) {
+                        foreach ($tags as $tag) {
+                            $icon_class_name = get_term_meta($tag->term_id, 'icon_color', true);
+                            if (!$icon_class_name) {
+                                $icon_class_name = 'icon_or';
+                            }
+                            // タグ名を <span> で囲む
+                            $formatted_tag_icon .= '<span class="icon ' . $icon_class_name . '">' . esc_html($tag->name) . '</span>';
+                        }
+                    }
+                    $html .= '<div class="lmf-icon_box">' . $formatted_tag_icon . '</div>';
+                    $html .= '</a>';
+                    if ($member_rank == '理事'):
+                        $html .= '<div class="lmf-card_bottom">';
+                        $html .= '<p class="lmf-link_box triangle bold right"><a href="https://lme-event.net/mosaka-vtu28U6Y/event-join-all?event_id=' . $event_id . '">出欠・チェックイン確認</a></p>';
+                        $html .= '</div>';
+                    endif;
+                    if (!empty($event_types_raw)):
+                        $html .= '<div class="lmf-card_bottom">';
+                        $html .= '<div class="lmf-fuki_box"><p class="text">' . $event_types_raw . '</p></div>';
+
+                        $html .= '</div>';
+                    endif;
+                    $html .= '</li>';
+                }
+            }
+
+            $html .= '</ul>';
+            $html .= '</section>';
+            wp_reset_postdata();
+        }
+
+
+        $html .= '</div>';
+        $return['html'] = $html;
+
+        header("Content-type: application/json; charset=UTF-8");
+        echo json_encode($return);
+    }
+
+    /**
      * entry_request
      * @return void 
      */
@@ -1498,6 +1989,7 @@ class endpoints
         $accessToken = $request->get_param('access_token');
         // 設問ごとに別で保存する（未選択/未送信OK）
         $event_types = is_string($request->get_param('event_types')) ? trim((string)$request->get_param('event_types')) : '';
+        $event_absence_reason = $request->get_param('event_absence_reason');
         $event_type2_answers = is_string($request->get_param('event_type2_answers')) ? trim((string)$request->get_param('event_type2_answers')) : '';
         $event_type3_answers = is_string($request->get_param('event_type3_answers')) ? trim((string)$request->get_param('event_type3_answers')) : '';
         $event_type4_answers = is_string($request->get_param('event_type4_answers')) ? trim((string)$request->get_param('event_type4_answers')) : '';
@@ -1548,6 +2040,7 @@ class endpoints
         update_post_meta($entry_post_id, 'user_id', $line_user_post_id);
         update_post_meta($entry_post_id, 'event_id', $event_id);
         update_post_meta($entry_post_id, 'event_types', $event_types);
+        update_post_meta($entry_post_id, 'event_absence_reason', $event_absence_reason);
         update_post_meta($entry_post_id, 'event_type2_answers', $event_type2_answers);
         update_post_meta($entry_post_id, 'event_type3_answers', $event_type3_answers);
         update_post_meta($entry_post_id, 'event_type4_answers', $event_type4_answers);
@@ -1630,7 +2123,7 @@ class endpoints
     static function is_event_checkin($request)
     {
         $accessToken = $request->get_param('access_token');
-        $event_id = $request->get_param('event_id');
+        $event_id = (int)$request->get_param('event_id');
         // アクセストークンが存在しない場合は終了
         if (!$accessToken) {
             echo json_encode(['status' => 'error', 'message' => 'Access token is missing']);
@@ -1665,23 +2158,8 @@ class endpoints
         }
         wp_reset_postdata();
         // イベントに登録済みかどうか
-        $event_checkin_query = new WP_Query([
-            'post_type' => 'event_checkin',
-            'meta_query' => [
-                [
-                    'key' => 'user_id',
-                    'value' => $line_user_post_id,
-                    'compare' => '='
-                ],
-                [
-                    'key' => 'event_id',
-                    'value' => $event_id,
-                    'compare' => '='
-                ]
-            ]
-        ]);
-
-        if ($event_checkin_query->have_posts()) {
+        $event_checkin_post_id = self::find_event_checkin_post_id_by_title($line_user_post_id, $event_id);
+        if ($event_checkin_post_id) {
             echo json_encode(['status' => 'checkined']);
             exit;
         } else {
