@@ -98,6 +98,7 @@ if ($event_post && $event_post->post_type === 'event') {
 	$event_type4_answers = get_post_meta($event_id, 'event_type4_answers', true);
 	$event_type4_attention = get_post_meta($event_id, 'event_type4_attention', true);
 	$event_stop_entry = get_post_meta($event_id, 'event_stop_entry', true);
+	$hide_event_absence_reason = get_post_meta($event_id, 'hide_event_absence_reason', true);
 	$weekdays = get_weekdays();
 
 	// scheduleへのリンク
@@ -292,8 +293,10 @@ if ($event_post && $event_post->post_type === 'event') {
 								<dd class="left">
 									<?= isset($formatted_event_checkbox) ? $formatted_event_checkbox : ''; ?>
 								</dd>
+							<?php if(!$hide_event_absence_reason): ?>
 								<dt>欠席理由</dt>
 							<dd><textarea name="event_absence_reason" rows="4"></textarea></dd>
+							<?php endif; ?>
 
 							<?php if(isset($formatted_event_checkbox2) && !empty($formatted_event_checkbox2)): ?>
 								<?= isset($event_type2_name) && !empty($event_type2_name) ? '<dt class="term">'.$event_type2_name.'</dt>' : ''; ?>

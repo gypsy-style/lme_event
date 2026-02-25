@@ -52,6 +52,7 @@ class settingEvent
         'event_checkin' => 'イベントチェックインURL', // テキスト
         'event_stop_entry' => '受付終了', // チェックボックス
         'event_all_users' => '全ての人が対象', // チェックボックス
+        'hide_event_absence_reason' => '欠席理由を非表示', // チェックボックス
         
     ];
 
@@ -506,6 +507,19 @@ class settingEvent
             <label>
                 <input type="hidden" name="event_all_users" value="0">
                 <input type="checkbox" name="event_all_users" value="1" <?= $value == 1 ? 'checked' : ''; ?>>
+            </label>
+        </fieldset>
+        <?php
+    }
+
+    static function render_field_hide_event_absence_reason($post)
+    {
+        $value = get_post_meta($post->ID, 'hide_event_absence_reason', true);
+?>
+        <fieldset>
+            <label>
+                <input type="hidden" name="hide_event_absence_reason" value="0">
+                <input type="checkbox" name="hide_event_absence_reason" value="1" <?= $value == 1 ? 'checked' : ''; ?>>
             </label>
         </fieldset>
         <?php
